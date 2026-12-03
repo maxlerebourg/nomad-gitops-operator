@@ -1,6 +1,7 @@
 package reconcile
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 )
 
 type ReconcileOptions struct {
+	Context context.Context
 	Path    string
 	VarPath string
 	Watch   bool
@@ -26,14 +28,22 @@ type ReconcileOptions struct {
 }
 
 func Run(opts ReconcileOptions) error {
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	// Create Nomad client
-	client, err := nomad.NewClient()
+	client, err := nomad.NewClient(ctx)
 	if err != nil {
 		fmt.Printf("Error %s\n", err)
 	}
 
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
 	// Reconcile
-	for true {
+	for {
 		fs, err := opts.Fs()
 
 		if err != nil {
@@ -70,20 +80,28 @@ func Run(opts ReconcileOptions) error {
 				continue
 			}
 
+			if newVariable.Items == nil {
+				newVariable.Items = make(nc.VariableItems)
+			}
+
+			// Only keys declared in the file are managed; bookkeeping and
+			// preserved keys added below must not be part of this list.
+			managedKeys := strings.Join(keys(newVariable.Items), ",")
+
 			oldVariableItems, err := client.GetVariableItems(newVariable.Path)
 			if errors.Is(err, nc.ErrVariablePathNotFound) {
-				newVariable.Items["nomoporator"] = strings.Join(keys(newVariable.Items), ",")
+				newVariable.Items["nomoporator"] = managedKeys
 			} else if err != nil {
 				return err
 			} else {
 				newVariable.Items["nomoporatorOldKeys"] = oldVariableItems["nomoporator"]
-				newVariable.Items["nomoporator"] = strings.Join(keys(newVariable.Items), ",")
 				// copy old items to new item if it doesn't exist in new variable
 				for key := range oldVariableItems {
 					if _, ok := newVariable.Items[key]; !ok {
 						newVariable.Items[key] = oldVariableItems[key]
 					}
 				}
+				newVariable.Items["nomoporator"] = managedKeys
 			}
 
 			desiredStateVariables[newVariable.Path] = newVariable
@@ -124,16 +142,22 @@ func Run(opts ReconcileOptions) error {
 				continue
 			}
 
-			_, ok := desiredStateJobs[*job.Name]
+			namespace := "default"
+			if job.Namespace != nil && *job.Namespace != "" {
+				namespace = *job.Namespace
+			}
+			key := nomad.JobKey(namespace, *job.Name)
+
+			_, ok := desiredStateJobs[key]
 			if ok {
-				fmt.Printf("Skipping duplicate job [%s][%s]\n", *job.Name, filePath)
+				fmt.Printf("Skipping duplicate job [%s][%s]\n", key, filePath)
 				continue
 			}
 
-			desiredStateJobs[*job.Name] = job
+			desiredStateJobs[key] = job
 
 			// Apply job
-			fmt.Printf("Applying job [%s][%s]\n", *job.Name, filePath)
+			fmt.Printf("Applying job [%s][%s]\n", key, filePath)
 			_, err = client.ApplyJob(job, hcl)
 			if err != nil {
 				return err
@@ -149,16 +173,16 @@ func Run(opts ReconcileOptions) error {
 		// Check if job has the required metadata
 		// Check if job is one of the parsed jobs
 		for _, job := range currentStateJobs {
-			meta := job.Meta
+			key := nomad.JobKey(job.Namespace, job.Name)
 
-			if _, isManaged := meta["nomoporater"]; isManaged {
+			if _, isManaged := job.Meta["nomoporater"]; isManaged {
 				// If the job is managed by Nomoporator and is part of the desired state
-				if _, inDesiredState := desiredStateJobs[*job.Name]; inDesiredState {
+				if _, inDesiredState := desiredStateJobs[key]; inDesiredState {
 
 				} else {
 					if opts.Delete {
-						fmt.Printf("Deleting job [%s]\n", *job.Name)
-						err = client.DeleteJob(job)
+						fmt.Printf("Deleting job [%s]\n", key)
+						err = client.DeleteJob(job.Name, job.Namespace)
 						if err != nil {
 							fmt.Println(err)
 						}
@@ -211,6 +235,7 @@ func Run(opts ReconcileOptions) error {
 							delete(variable.Items, key)
 						}
 						delete(variable.Items, "nomoporator")
+						delete(variable.Items, "nomoporatorOldKeys")
 
 						if len(variable.Items) == 0 {
 							// if no items exist, delete variable
@@ -237,10 +262,12 @@ func Run(opts ReconcileOptions) error {
 			return nil
 		}
 
-		time.Sleep(30 * time.Second)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
 	}
-
-	return nil
 }
 
 func keys[K comparable, V any](m map[K]V) []K {

@@ -1,0 +1,7 @@
+FROM alpine:3.23
+
+ARG TARGETPLATFORM
+
+COPY $TARGETPLATFORM/nomoperator /nomoperator
+
+ENTRYPOINT ["./nomoperator"]
