@@ -1,0 +1,11 @@
+---
+path: nomad/jobs/whoami
+items:
+  key1: "value1"
+  key2: "value2"
+---
+path: nomad/jobs/whoami
+namespace: other-namespace
+items:
+  key3: "value3"
+  key4: "value4"

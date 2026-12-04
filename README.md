@@ -29,12 +29,13 @@ Flags:
       --base-dir string   Path to the base directory (default "./")
       --delete            Enable delete missing jobs
   -h, --help              help for fs
-      --path string       glob pattern relative to the base-dir (default "**/*.nomad")
+      --path string       glob pattern relative to the base-dir (default "**/*.hcl")
       --var-path string   var glob pattern relative to the base-dir (default "**/*.vars.yml")
-      --watch             Enable watch mode
+      --watch             Enable watch mode (default true)
 
 Global Flags:
-  -a, --address string   Address of the Nomad server
+  -a, --address string       Address of the Nomad server
+  -o, --operator-id string   Marker for jobs managed by this nomoperator (default "nomoporator")
 ```
 
 Use it like this:
@@ -54,10 +55,10 @@ Usage:
 
 Flags:
       --branch string                  git branch (default "main")
-      --delete                         Enable delete missing jobs (default true)
+      --delete                         Enable delete missing jobs
   -h, --help                           help for git
       --password string                SSH private key password
-      --path string                    glob pattern relative to the repository root (default "**/*.nomad")
+      --path string                    glob pattern relative to the repository root (default "**/*.hcl")
       --ssh-insecure-ignore-host-key   Ignore insecure SSH host key
       --ssh-key string                 SSH private key
       --url string                     git repository URL
@@ -66,13 +67,16 @@ Flags:
       --watch                          Enable watch mode (default true)
 
 Global Flags:
-  -a, --address string   Address of the Nomad server
+  -a, --address string       Address of the Nomad server
+  -o, --operator-id string   Marker for jobs managed by this nomoperator (default "nomoporator")
 ```
 
 Use it like this:
 ```
 ./nomoperator bootstrap git --url https://github.com/jonasvinther/nomad-state.git --path jobs/*.nomad --branch main
 ```
+
+The `--operator-id` (`-o`) flag sets the value stored in the `nomoperator` job metadata and used as the variable marker key. Two operators using different ids can coexist on the same cluster.
 
 ## Run as Nomad job
 ```yaml
@@ -158,11 +162,16 @@ EOF
 
 ## Variables
 
-Variables are yml files. All keys and values in items should be of type string.
+Variables are yml files. All keys and values in items should be of type string. `namespace` is optional and defaults to `default`. A file can contain multiple variables separated by `---`.
 
 ```yaml
+namespace: default
 path: nomad/jobs/jobname
 items:
   key1: "value1"
   key2: "value2"
+---
+path: nomad/jobs/other
+items:
+  key3: "value3"
 ```

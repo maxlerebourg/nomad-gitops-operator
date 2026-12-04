@@ -1,19 +1,27 @@
+version: 2
+
+project_name: nomoperator
+
 builds:
-  -
-    # Custom environment variables to be set during the builds.
-    # Default is empty.
+  - dir: ./
+    mod_timestamp: '{{ .CommitTimestamp }}'
     env:
       - CGO_ENABLED=0
-
-    # Binary name.
-    # Can be a path (e.g. `bin/app`) to wrap the binary in a directory.
-    # Default is the name of the project directory.
-    binary: nomoperator
-
-    # GOOS list to build for.
-    # For more info refer to: https://golang.org/doc/install/source#environment
-    # Defaults are darwin and linux.
+    ldflags:
+      - "-s -w"
     goos:
-      - darwin
       - linux
-      - windows
+    goarch:
+      - amd64
+      - arm64
+
+dockers_v2:
+  - images:
+      - "ghcr.io/{{ .Env.REPO_OWNER }}/{{ .ProjectName }}"
+    dockerfile: Dockerfile.release
+    tags:
+      - "v{{ .Version }}"
+      - "latest"
+
+checksum:
+  name_template: "checksums.txt"

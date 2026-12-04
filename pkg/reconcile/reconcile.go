@@ -1,6 +1,8 @@
 package reconcile
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -18,22 +20,38 @@ import (
 )
 
 type ReconcileOptions struct {
-	Path    string
-	VarPath string
-	Watch   bool
-	Delete  bool
-	Fs      func() (billy.Filesystem, error)
+	Context    context.Context
+	OperatorID string
+	Path       string
+	VarPath    string
+	Watch      bool
+	Delete     bool
+	Fs         func() (billy.Filesystem, error)
 }
 
 func Run(opts ReconcileOptions) error {
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	operatorID := opts.OperatorID
+	if operatorID == "" {
+		operatorID = nomad.DefaultOperatorID
+	}
+	oldKeysKey := operatorID + "OldKeys"
+
 	// Create Nomad client
-	client, err := nomad.NewClient()
+	client, err := nomad.NewClient(ctx, operatorID)
 	if err != nil {
 		fmt.Printf("Error %s\n", err)
 	}
 
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
 	// Reconcile
-	for true {
+	for {
 		fs, err := opts.Fs()
 
 		if err != nil {
@@ -45,7 +63,7 @@ func Run(opts ReconcileOptions) error {
 			return err
 		}
 
-		desiredStateVariables := make(map[string]interface{})
+		desiredStateVariables := make(map[string]any)
 
 		for _, varPath := range varFiles {
 			f, err := fs.Open(varPath)
@@ -57,42 +75,70 @@ func Run(opts ReconcileOptions) error {
 			if err != nil {
 				return err
 			}
+			_ = f.Close()
 
-			var newVariable nc.Variable
-			err = yaml.Unmarshal(b, &newVariable)
-			if err != nil {
-				return err
-			}
-
-			_, ok := desiredStateVariables[newVariable.Path]
-			if ok {
-				fmt.Printf("Skipping duplicate variable [%s][%s]\n", newVariable.Path, varPath)
-				continue
-			}
-
-			oldVariableItems, err := client.GetVariableItems(newVariable.Path)
-			if errors.Is(err, nc.ErrVariablePathNotFound) {
-				newVariable.Items["nomoporator"] = strings.Join(keys(newVariable.Items), ",")
-			} else if err != nil {
-				return err
-			} else {
-				newVariable.Items["nomoporatorOldKeys"] = oldVariableItems["nomoporator"]
-				newVariable.Items["nomoporator"] = strings.Join(keys(newVariable.Items), ",")
-				// copy old items to new item if it doesn't exist in new variable
-				for key := range oldVariableItems {
-					if _, ok := newVariable.Items[key]; !ok {
-						newVariable.Items[key] = oldVariableItems[key]
-					}
+			decoder := yaml.NewDecoder(bytes.NewReader(b))
+			for {
+				var newVariable nc.Variable
+				err := decoder.Decode(&newVariable)
+				if errors.Is(err, io.EOF) {
+					break
 				}
-			}
+				if err != nil {
+					return fmt.Errorf("failed to parse variables file [%s]: %w", varPath, err)
+				}
+				if newVariable.Path == "" {
+					if newVariable.Namespace != "" || len(newVariable.Items) > 0 {
+						fmt.Printf("Skipping variable without path [%s]\n", varPath)
+					}
+					continue
+				}
 
-			desiredStateVariables[newVariable.Path] = newVariable
+				namespace := newVariable.Namespace
+				if namespace == "" {
+					namespace = "default"
+				}
+				newVariable.Namespace = namespace
+				varKey := nomad.VariableKey(namespace, newVariable.Path)
 
-			// Update variable
-			fmt.Printf("Updating vars [%s]\n", newVariable.Path)
-			err = client.UpdateVariable(&newVariable)
-			if err != nil {
-				return err
+				_, ok := desiredStateVariables[varKey]
+				if ok {
+					fmt.Printf("Skipping duplicate variable [%s][%s]\n", varKey, varPath)
+					continue
+				}
+
+				if newVariable.Items == nil {
+					newVariable.Items = make(nc.VariableItems)
+				}
+
+				// Only keys declared in the file are managed; bookkeeping and
+				// preserved keys added below must not be part of this list.
+				declaredKeys := strings.Join(keys(newVariable.Items), ",")
+
+				oldVariableItems, err := client.GetVariableItems(newVariable.Path, namespace)
+				if errors.Is(err, nc.ErrVariablePathNotFound) {
+					newVariable.Items[operatorID] = declaredKeys
+				} else if err != nil {
+					return err
+				} else {
+					newVariable.Items[oldKeysKey] = oldVariableItems[operatorID]
+					// copy old items to new item if it doesn't exist in new variable
+					for key := range oldVariableItems {
+						if _, ok := newVariable.Items[key]; !ok {
+							newVariable.Items[key] = oldVariableItems[key]
+						}
+					}
+					newVariable.Items[operatorID] = declaredKeys
+				}
+
+				desiredStateVariables[varKey] = newVariable
+
+				// Update variable
+				fmt.Printf("Updating vars [%s]\n", varKey)
+				err = client.UpdateVariable(&newVariable)
+				if err != nil {
+					return err
+				}
 			}
 		}
 
@@ -101,7 +147,7 @@ func Run(opts ReconcileOptions) error {
 			return err
 		}
 
-		desiredStateJobs := make(map[string]interface{})
+		desiredStateJobs := make(map[string]any)
 
 		// Parse and apply all jobs from within the git repo
 		for _, filePath := range nomadJobFiles {
@@ -124,16 +170,22 @@ func Run(opts ReconcileOptions) error {
 				continue
 			}
 
-			_, ok := desiredStateJobs[*job.Name]
+			namespace := "default"
+			if job.Namespace != nil && *job.Namespace != "" {
+				namespace = *job.Namespace
+			}
+			key := nomad.JobKey(namespace, *job.Name)
+
+			_, ok := desiredStateJobs[key]
 			if ok {
-				fmt.Printf("Skipping duplicate job [%s][%s]\n", *job.Name, filePath)
+				fmt.Printf("Skipping duplicate job [%s][%s]\n", key, filePath)
 				continue
 			}
 
-			desiredStateJobs[*job.Name] = job
+			desiredStateJobs[key] = job
 
 			// Apply job
-			fmt.Printf("Applying job [%s][%s]\n", *job.Name, filePath)
+			fmt.Printf("Applying job [%s][%s]\n", key, filePath)
 			_, err = client.ApplyJob(job, hcl)
 			if err != nil {
 				return err
@@ -149,19 +201,16 @@ func Run(opts ReconcileOptions) error {
 		// Check if job has the required metadata
 		// Check if job is one of the parsed jobs
 		for _, job := range currentStateJobs {
-			meta := job.Meta
+			key := nomad.JobKey(job.Namespace, job.Name)
 
-			if _, isManaged := meta["nomoporater"]; isManaged {
-				// If the job is managed by Nomoporator and is part of the desired state
-				if _, inDesiredState := desiredStateJobs[*job.Name]; inDesiredState {
-
-				} else {
-					if opts.Delete {
-						fmt.Printf("Deleting job [%s]\n", *job.Name)
-						err = client.DeleteJob(job)
-						if err != nil {
-							fmt.Println(err)
-						}
+			// Jobs carrying the managed key are owned by this operator: they are
+			// pruned when absent from the desired state, without requiring --delete.
+			if client.IsManaged(job.Meta) {
+				if _, inDesiredState := desiredStateJobs[key]; !inDesiredState {
+					fmt.Printf("Deleting job [%s]\n", key)
+					err = client.DeleteJob(job.Name, job.Namespace)
+					if err != nil {
+						fmt.Println(err)
 					}
 				}
 			}
@@ -175,28 +224,28 @@ func Run(opts ReconcileOptions) error {
 
 		// Check if variable has the required metadata
 		// Check if variable is one of the parsed jobs
-		for _, variable := range currentStateVariables {
-			if _, isManaged := variable.Items["nomoporator"]; isManaged {
+		for varKey, variable := range currentStateVariables {
+			if _, isManaged := variable.Items[operatorID]; isManaged {
 				// If the variable is managed by Nomoporator and is part of the desired state
-				if _, inDesiredState := desiredStateVariables[variable.Path]; inDesiredState {
-					if _, hasOldManagedKeys := variable.Items["nomoporatorOldKeys"]; hasOldManagedKeys {
+				if _, inDesiredState := desiredStateVariables[varKey]; inDesiredState {
+					if _, hasOldOperatorIDs := variable.Items[oldKeysKey]; hasOldOperatorIDs {
 						newKeys := make(map[string]bool)
-						for _, key := range strings.Split(variable.Items["nomoporator"], ",") {
+						for key := range strings.SplitSeq(variable.Items[operatorID], ",") {
 							newKeys[key] = true
 						}
 						deleted := false
-						for _, key := range strings.Split(variable.Items["nomoporatorOldKeys"], ",") {
+						for key := range strings.SplitSeq(variable.Items[oldKeysKey], ",") {
 							if _, existsInNew := newKeys[key]; !existsInNew {
 								deleted = true
 								delete(variable.Items, key)
 							}
 						}
-						delete(variable.Items, "nomoporatorOldKeys")
+						delete(variable.Items, oldKeysKey)
 						if opts.Delete {
 							if deleted {
 								fmt.Printf("Deleted managed variable items [%s]\n", variable.Path)
 							} else {
-								fmt.Printf("Removing nomoporatorOldKeys variable items [%s]\n", variable.Path)
+								fmt.Printf("Removing %s variable items [%s]\n", oldKeysKey, variable.Path)
 							}
 							err = client.UpdateVariable(variable)
 							if err != nil {
@@ -205,29 +254,28 @@ func Run(opts ReconcileOptions) error {
 						}
 					}
 				} else {
-					if opts.Delete {
-						// remove all managed items and nomoporator key
-						for _, key := range strings.Split(variable.Items["nomoporator"], ",") {
-							delete(variable.Items, key)
-						}
-						delete(variable.Items, "nomoporator")
+					// Variables carrying the operator marker and absent from
+					// the desired state are pruned without requiring --delete.
+					for key := range strings.SplitSeq(variable.Items[operatorID], ",") {
+						delete(variable.Items, key)
+					}
+					delete(variable.Items, operatorID)
+					delete(variable.Items, oldKeysKey)
 
-						if len(variable.Items) == 0 {
-							// if no items exist, delete variable
-							fmt.Printf("Deleting variable [%s]\n", variable.Path)
-							err = client.DeleteVariable(variable.Path)
-							if err != nil {
-								fmt.Println(err)
-							}
-						} else {
-							// if items existing, keep unmanaged variables
-							fmt.Printf("Deleting managed variable items [%s]\n", variable.Path)
-							err = client.UpdateVariable(variable)
-							if err != nil {
-								return err
-							}
+					if len(variable.Items) == 0 {
+						// if no items exist, delete variable
+						fmt.Printf("Deleting variable [%s]\n", variable.Path)
+						err = client.DeleteVariable(variable.Path, variable.Namespace)
+						if err != nil {
+							fmt.Println(err)
 						}
-
+					} else {
+						// if items existing, keep unmanaged variables
+						fmt.Printf("Deleting managed variable items [%s]\n", variable.Path)
+						err = client.UpdateVariable(variable)
+						if err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -237,10 +285,12 @@ func Run(opts ReconcileOptions) error {
 			return nil
 		}
 
-		time.Sleep(30 * time.Second)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
 	}
-
-	return nil
 }
 
 func keys[K comparable, V any](m map[K]V) []K {
