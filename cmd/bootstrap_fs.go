@@ -9,11 +9,14 @@ import (
 )
 
 type fsFlags struct {
-	base_dir string
-	path     string
-	var_path string
-	watch    bool
-	delete   bool
+	base_dir           string
+	path               string
+	var_path           string
+	namespace_path     string
+	volume_path        string
+	deregister_volumes bool
+	watch              bool
+	delete             bool
 }
 
 var fsArgs fsFlags
@@ -23,6 +26,9 @@ func init() {
 	bootstrapFsCmd.Flags().StringVar(&fsArgs.base_dir, "base-dir", "./", "Path to the base directory")
 	bootstrapFsCmd.Flags().StringVar(&fsArgs.path, "path", "**/*.hcl", "glob pattern relative to the base-dir")
 	bootstrapFsCmd.Flags().StringVar(&fsArgs.var_path, "var-path", "**/*.vars.yml", "var glob pattern relative to the base-dir")
+	bootstrapFsCmd.Flags().StringVar(&fsArgs.namespace_path, "namespace-path", "", "namespace glob pattern relative to the base-dir (empty disables namespace management)")
+	bootstrapFsCmd.Flags().StringVar(&fsArgs.volume_path, "volume-path", "", "CSI volume glob pattern relative to the base-dir (empty disables volume management)")
+	bootstrapFsCmd.Flags().BoolVar(&fsArgs.deregister_volumes, "deregister-volumes", false, "deregister managed CSI volumes absent from the desired state (never deletes storage)")
 	bootstrapFsCmd.Flags().BoolVar(&fsArgs.watch, "watch", true, "Enable watch mode")
 	bootstrapFsCmd.Flags().BoolVar(&fsArgs.delete, "delete", false, "Enable deletion of unmanaged variables and items")
 }
@@ -33,12 +39,15 @@ var bootstrapFsCmd = &cobra.Command{
 	Long:  ``,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return reconcile.Run(reconcile.ReconcileOptions{
-			Context:    cmd.Context(),
-			OperatorID: operatorID,
-			Path:       fsArgs.path,
-			VarPath:    fsArgs.var_path,
-			Watch:      fsArgs.watch,
-			Delete:     fsArgs.delete,
+			Context:           cmd.Context(),
+			OperatorID:        operatorID,
+			Path:              fsArgs.path,
+			VarPath:           fsArgs.var_path,
+			NamespacePath:     fsArgs.namespace_path,
+			VolumePath:        fsArgs.volume_path,
+			DeregisterVolumes: fsArgs.deregister_volumes,
+			Watch:             fsArgs.watch,
+			Delete:            fsArgs.delete,
 			Fs: func() (billy.Filesystem, error) {
 				fs := osfs.New(fsArgs.base_dir)
 				return fs, nil

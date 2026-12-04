@@ -1,5 +1,5 @@
 ---
 path: nomad/jobs/whoami
-namespace: test
+namespace: dc2
 items:
-  key1: "value6"
+  key1: "value7"

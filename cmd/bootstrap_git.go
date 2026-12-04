@@ -13,16 +13,19 @@ import (
 )
 
 type gitFlags struct {
-	url         string
-	branch      string
-	path        string
-	var_path    string
-	username    string
-	password    string
-	sshkey      string
-	sshinsecure bool
-	watch       bool
-	delete      bool
+	url                string
+	branch             string
+	path               string
+	var_path           string
+	namespace_path     string
+	volume_path        string
+	deregister_volumes bool
+	username           string
+	password           string
+	sshkey             string
+	sshinsecure        bool
+	watch              bool
+	delete             bool
 }
 
 var gitArgs gitFlags
@@ -32,7 +35,10 @@ func init() {
 	bootstrapGitCmd.Flags().StringVar(&gitArgs.url, "url", "", "git repository URL")
 	bootstrapGitCmd.Flags().StringVar(&gitArgs.branch, "branch", "main", "git branch")
 	bootstrapGitCmd.Flags().StringVar(&gitArgs.path, "path", "**/*.hcl", "glob pattern relative to the repository root")
-	bootstrapGitCmd.Flags().StringVar(&gitArgs.var_path, "var-path", "**/*.vars.yml", "var glob pattern relative to the repository root")
+	bootstrapGitCmd.Flags().StringVar(&gitArgs.var_path, "var-path", "**/*.variable.yml", "var glob pattern relative to the repository root")
+	bootstrapGitCmd.Flags().StringVar(&gitArgs.namespace_path, "namespace-path", "", "namespace glob pattern relative to the repository root (empty disables namespace management)")
+	bootstrapGitCmd.Flags().StringVar(&gitArgs.volume_path, "volume-path", "", "CSI volume glob pattern relative to the repository root (empty disables volume management)")
+	bootstrapGitCmd.Flags().BoolVar(&gitArgs.deregister_volumes, "deregister-volumes", false, "deregister managed CSI volumes absent from the desired state (never deletes storage)")
 	bootstrapGitCmd.Flags().StringVar(&gitArgs.username, "username", "git", "SSH username")
 	bootstrapGitCmd.Flags().StringVar(&gitArgs.password, "password", "", "SSH private key password")
 	bootstrapGitCmd.Flags().StringVar(&gitArgs.sshkey, "ssh-key", "", "SSH private key")
@@ -55,12 +61,15 @@ var bootstrapGitCmd = &cobra.Command{
 		repo := repository.New(repositoryURL, gitArgs.branch, gitArgs.username, gitArgs.sshkey, gitArgs.password, gitArgs.sshinsecure)
 
 		return reconcile.Run(reconcile.ReconcileOptions{
-			Context:    cmd.Context(),
-			OperatorID: operatorID,
-			Path:       gitArgs.path,
-			VarPath:    gitArgs.var_path,
-			Watch:      gitArgs.watch,
-			Delete:     gitArgs.delete,
+			Context:           cmd.Context(),
+			OperatorID:        operatorID,
+			Path:              gitArgs.path,
+			VarPath:           gitArgs.var_path,
+			NamespacePath:     gitArgs.namespace_path,
+			VolumePath:        gitArgs.volume_path,
+			DeregisterVolumes: gitArgs.deregister_volumes,
+			Watch:             gitArgs.watch,
+			Delete:            gitArgs.delete,
 			Fs: func() (billy.Filesystem, error) {
 				ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Minute)
 				defer cancel()

@@ -26,16 +26,19 @@ Usage:
   nomoperator bootstrap fs [path] [flags]
 
 Flags:
-      --base-dir string   Path to the base directory (default "./")
-      --delete            Enable deletion of unmanaged variables and items
-  -h, --help              help for fs
-      --path string       glob pattern relative to the base-dir (default "**/*.hcl")
-      --var-path string   var glob pattern relative to the base-dir (default "**/*.vars.yml")
-      --watch             Enable watch mode (default true)
+      --base-dir string         Path to the base directory (default "./")
+      --delete                  Enable deletion of unmanaged variables and items
+      --deregister-volumes      deregister managed CSI volumes absent from the desired state (never deletes storage)
+  -h, --help                    help for fs
+      --namespace-path string   namespace glob pattern relative to the base-dir (empty disables namespace management)
+      --path string             glob pattern relative to the base-dir (default "**/*.hcl")
+      --var-path string         var glob pattern relative to the base-dir (default "**/*.vars.yml")
+      --volume-path string      CSI volume glob pattern relative to the base-dir (empty disables volume management)
+      --watch                   Enable watch mode (default true)
 
 Global Flags:
   -a, --address string       Address of the Nomad server
-  -o, --operator-id string   Marker for jobs managed by this nomoperator (default "nomoporator")
+  -o, --operator-id string   Marker for jobs, variables and namespaces managed by this operator (default "nomoporator")
 ```
 
 Use it like this:
@@ -56,7 +59,9 @@ Usage:
 Flags:
       --branch string                  git branch (default "main")
       --delete                         Enable deletion of unmanaged variables and items
+      --deregister-volumes             deregister managed CSI volumes absent from the desired state (never deletes storage)
   -h, --help                           help for git
+      --namespace-path string          namespace glob pattern relative to the repository root (empty disables namespace management)
       --password string                SSH private key password
       --path string                    glob pattern relative to the repository root (default "**/*.hcl")
       --ssh-insecure-ignore-host-key   Ignore insecure SSH host key
@@ -64,11 +69,12 @@ Flags:
       --url string                     git repository URL
       --username string                SSH username (default "git")
       --var-path string                var glob pattern relative to the repository root (default "**/*.vars.yml")
+      --volume-path string             CSI volume glob pattern relative to the repository root (empty disables volume management)
       --watch                          Enable watch mode (default true)
 
 Global Flags:
   -a, --address string       Address of the Nomad server
-  -o, --operator-id string   Marker for jobs managed by this nomoperator (default "nomoporator")
+  -o, --operator-id string   Marker for jobs, variables and namespaces managed by this operator (default "nomoporator")
 ```
 
 Use it like this:
@@ -162,7 +168,7 @@ EOF
 
 ## Variables
 
-Variables are yml files. All keys and values in items should be of type string. `namespace` is optional and defaults to `default`. A file can contain multiple variables separated by `---`.
+Variables are yml files. All keys and values in items should be of type string. `namespace` is optional and defaults to `default`. A file can contain multiple variables separated by `---`. A variable is only updated when its items or operator marker differ from the current state.
 
 ```yaml
 namespace: default
@@ -175,3 +181,74 @@ path: nomad/jobs/other
 items:
   key3: "value3"
 ```
+
+## Namespaces
+
+Namespace management is opt-in: pass `--namespace-path` with a glob (for example `--namespace-path 'namespaces/*.namespace.yml'`). When the flag is empty, the operator never lists, applies or deletes namespaces. The glob follows the same rules as jobs/variables (`**` is a single path segment, not recursive), so a flat directory is recommended.
+
+Files support multiple documents separated by `---`:
+
+```yaml
+name: team-a
+description: Team A workloads
+meta:
+  owner: platform
+capabilities:
+  enabled_task_drivers: [docker, exec]
+node_pool_config:
+  default: default
+  allowed: [default, batch]
+---
+name: team-b
+description: Team B workloads
+```
+
+The operator adds `meta.nomoperator = <operator-id>` to mark namespaces it owns. A namespace carrying that marker and absent from the desired files is deleted automatically; `default` is never deleted. Namespaces are applied before jobs and variables, and pruned after them, so the operator's own jobs/variables are removed first. A namespace is only re-registered when its spec or ownership marker differs from the current state, so watch mode does not rewrite unchanged namespaces every cycle.
+
+If Nomad refuses to delete a namespace because it still contains unmanaged jobs, allocations, variables, volumes or quotas, the operator logs a warning and retries on the next reconcile. If the glob matches no file at all, pruning is skipped with a warning (protects against a typo or a wrong base directory).
+
+Namespace create/update/delete requires a Nomad **management** token (the namespace RPCs reject non-management ACLs), and registration replaces the whole namespace spec: fields omitted from the YAML are reset to their zero value.
+
+## CSI volumes
+
+CSI volume management is opt-in via `--volume-path` (empty by default). Only CSI volumes are supported; dynamic host volumes are not managed.
+
+```yaml
+id: nomoporator-data
+name: data
+external_id: vol-0123456789
+namespace: default
+plugin_id: aws-ebs
+capabilities:
+  - access_mode: single-node-writer
+    attachment_mode: file-system
+mount_options:
+  fs_type: ext4
+parameters:
+  type: gp3          # sent to the provider at CreateVolume time
+context:
+  server: 10.0.0.1   # passed to the plugin at mount time (NSFile, etc.)
+  share: /export/data
+```
+
+`parameters` are used by the storage provider when creating a volume; `context` is what Nomad passes to the plugin at `NodeStageVolume`/`NodePublishVolume`. Plugins such as NSFile expect their mount attributes (`server`, `share`, …) in `context`, not in `parameters`.
+
+When a manifest volume is absent from Nomad, the operator tries to create it through the plugin (`capacity_min` and `capacity_max` are in bytes). If the plugin cannot provision (for example NSFile, which only mounts pre-existing exports), it logs a warning and falls back to `Register`:
+
+```yaml
+id: nomoporator-data
+plugin_id: aws-ebs
+capacity_min: 10737418240
+capacity_max: 10737418240
+capabilities:
+  - access_mode: single-node-writer
+    attachment_mode: file-system
+```
+
+An existing volume is compared and updated with `Register`. Pruning never deletes the underlying storage.
+
+The operator only manages volumes whose ID starts with `<operator-id>-` (for example `nomoporator-` with the default operator id); a manifest with another prefix fails the reconcile. Change `--operator-id` to change the prefix.
+
+Manifests are applied after namespaces and before variables/jobs, and a volume is only re-registered when its spec differs from the current state. `--deregister-volumes` (disabled by default) deregisters managed (prefixed) volumes absent from the desired state. It calls `Deregister` only and never the physical delete endpoint. Removing the last volume manifest (glob matching no file) deregisters every managed volume, so enable this flag deliberately. A volume still in use fails with a warning and is retried next cycle.
+
+Immutable fields (`name`, `external_id`, `plugin_id`) cannot be updated in place: Nomad rejects the register and the operator logs the error until the volume is deregistered and registered again manually.

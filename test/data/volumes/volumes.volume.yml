@@ -1,0 +1,14 @@
+id: test
+name: test
+namespace: default
+plugin_id: nfs
+capabilities:
+  - access_mode: multi-node-multi-writer
+    attachment_mode: file-system
+mount_options:
+  fs_type: nfs
+  mount_flags: ["timeo=30", "vers=4", "nolock"]
+parameters:
+  server: 1.1.1.1
+  share: /nfs
+  mountPermissions: "750"

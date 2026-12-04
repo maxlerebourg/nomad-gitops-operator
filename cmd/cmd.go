@@ -50,7 +50,7 @@ func Execute() error {
 
 func init() {
 	rootCmd.PersistentFlags().StringP("address", "a", "", "Address of the Nomad server")
-	rootCmd.PersistentFlags().StringVarP(&operatorID, "operator-id", "o", nomad.DefaultOperatorID, "Marker for jobs managed by this nomoperator")
+	rootCmd.PersistentFlags().StringVarP(&operatorID, "operator-id", "o", nomad.DefaultOperatorID, "Marker for jobs, variables and namespaces managed by this operator")
 
 	// AutomaticEnv makes Viper load environment variables
 	viper.AutomaticEnv()
