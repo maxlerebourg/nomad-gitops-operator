@@ -84,6 +84,7 @@ func (s *volumeSpec) toNomadVolume() *nc.CSIVolume {
 // loadVolumes parses the CSI volume manifests and enforces the ownership
 // prefix. It returns the desired volumes and the number of matched files.
 func loadVolumes(fs billy.Filesystem, pattern, prefix string) (map[string]*nc.CSIVolume, int, error) {
+	prefix = strings.Trim(prefix, "'\"")
 	desired := make(map[string]*nc.CSIVolume)
 	if pattern == "" {
 		return desired, 0, nil
@@ -177,6 +178,7 @@ func applyVolumes(client *nomad.Client, desired map[string]*nc.CSIVolume) error 
 // pruneVolumes deregisters volumes owned by this operator that are no longer
 // desired. It never deletes the volume from the storage provider.
 func pruneVolumes(client *nomad.Client, desired map[string]*nc.CSIVolume, prefix string) {
+	prefix = strings.Trim(prefix, "'\"")
 	current, err := client.ListCSIVolumes()
 	if err != nil {
 		fmt.Printf("Warning: failed to list volumes: %v\n", err)

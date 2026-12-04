@@ -178,6 +178,21 @@ func TestLoadVolumesPrefixGuard(t *testing.T) {
 	}
 }
 
+func TestLoadVolumesQuotedPrefix(t *testing.T) {
+	fs := memfs.New()
+	if err := util.WriteFile(fs, "ok.volume.yml", []byte("id: ghost-db\nplugin_id: p\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	desired, _, err := loadVolumes(fs, "*.volume.yml", "''")
+	if err != nil {
+		t.Fatalf("quoted empty prefix should disable the guard: %v", err)
+	}
+	if _, ok := desired["default/ghost-db"]; !ok {
+		t.Fatalf("volume not loaded: %v", desired)
+	}
+}
+
 func TestApplyVolumes(t *testing.T) {
 	fake := &fakeCSIVolumeAPI{}
 	client := testClient(t, newFakeCSIVolumeAPI(t, fake).URL)
