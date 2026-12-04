@@ -27,7 +27,7 @@ Usage:
 
 Flags:
       --base-dir string   Path to the base directory (default "./")
-      --delete            Enable delete missing jobs
+      --delete            Enable deletion of unmanaged variables and items
   -h, --help              help for fs
       --path string       glob pattern relative to the base-dir (default "**/*.hcl")
       --var-path string   var glob pattern relative to the base-dir (default "**/*.vars.yml")
@@ -55,7 +55,7 @@ Usage:
 
 Flags:
       --branch string                  git branch (default "main")
-      --delete                         Enable delete missing jobs
+      --delete                         Enable deletion of unmanaged variables and items
   -h, --help                           help for git
       --password string                SSH private key password
       --path string                    glob pattern relative to the repository root (default "**/*.hcl")

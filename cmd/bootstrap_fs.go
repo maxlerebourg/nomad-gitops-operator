@@ -24,7 +24,7 @@ func init() {
 	bootstrapFsCmd.Flags().StringVar(&fsArgs.path, "path", "**/*.hcl", "glob pattern relative to the base-dir")
 	bootstrapFsCmd.Flags().StringVar(&fsArgs.var_path, "var-path", "**/*.vars.yml", "var glob pattern relative to the base-dir")
 	bootstrapFsCmd.Flags().BoolVar(&fsArgs.watch, "watch", true, "Enable watch mode")
-	bootstrapFsCmd.Flags().BoolVar(&fsArgs.delete, "delete", false, "Enable delete removed variable items")
+	bootstrapFsCmd.Flags().BoolVar(&fsArgs.delete, "delete", false, "Enable deletion of unmanaged variables and items")
 }
 
 var bootstrapFsCmd = &cobra.Command{

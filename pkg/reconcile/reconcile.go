@@ -39,7 +39,8 @@ func Run(opts ReconcileOptions) error {
 	if operatorID == "" {
 		operatorID = nomad.DefaultOperatorID
 	}
-	oldKeysKey := operatorID + "OldKeys"
+	// Leftover bookkeeping item written by older versions; dropped on update.
+	staleOldKeysKey := operatorID + "OldKeys"
 
 	// Create Nomad client
 	client, err := nomad.NewClient(ctx, operatorID)
@@ -121,11 +122,26 @@ func Run(opts ReconcileOptions) error {
 				} else if err != nil {
 					return err
 				} else {
-					newVariable.Items[oldKeysKey] = oldVariableItems[operatorID]
-					// copy old items to new item if it doesn't exist in new variable
-					for key := range oldVariableItems {
+					previouslyManaged := make(map[string]struct{})
+					for key := range strings.SplitSeq(oldVariableItems[operatorID], ",") {
+						previouslyManaged[key] = struct{}{}
+					}
+
+					for key, value := range oldVariableItems {
+						if key == operatorID || key == staleOldKeysKey {
+							continue
+						}
+
+						// Keys managed by this operator that were removed from the
+						// file are always pruned; --delete also prunes unmanaged ones.
+						if _, stillDeclared := newVariable.Items[key]; !stillDeclared {
+							if _, wasManaged := previouslyManaged[key]; wasManaged || opts.Delete {
+								continue
+							}
+						}
+
 						if _, ok := newVariable.Items[key]; !ok {
-							newVariable.Items[key] = oldVariableItems[key]
+							newVariable.Items[key] = value
 						}
 					}
 					newVariable.Items[operatorID] = declaredKeys
@@ -203,8 +219,8 @@ func Run(opts ReconcileOptions) error {
 		for _, job := range currentStateJobs {
 			key := nomad.JobKey(job.Namespace, job.Name)
 
-			// Jobs carrying the managed key are owned by this operator: they are
-			// pruned when absent from the desired state, without requiring --delete.
+			// Jobs carrying the managed key are owned by this operator and are
+			// pruned when absent from the desired state.
 			if client.IsManaged(job.Meta) {
 				if _, inDesiredState := desiredStateJobs[key]; !inDesiredState {
 					fmt.Printf("Deleting job [%s]\n", key)
@@ -225,58 +241,45 @@ func Run(opts ReconcileOptions) error {
 		// Check if variable has the required metadata
 		// Check if variable is one of the parsed jobs
 		for varKey, variable := range currentStateVariables {
-			if _, isManaged := variable.Items[operatorID]; isManaged {
-				// If the variable is managed by Nomoporator and is part of the desired state
-				if _, inDesiredState := desiredStateVariables[varKey]; inDesiredState {
-					if _, hasOldOperatorIDs := variable.Items[oldKeysKey]; hasOldOperatorIDs {
-						newKeys := make(map[string]bool)
-						for key := range strings.SplitSeq(variable.Items[operatorID], ",") {
-							newKeys[key] = true
-						}
-						deleted := false
-						for key := range strings.SplitSeq(variable.Items[oldKeysKey], ",") {
-							if _, existsInNew := newKeys[key]; !existsInNew {
-								deleted = true
-								delete(variable.Items, key)
-							}
-						}
-						delete(variable.Items, oldKeysKey)
-						if opts.Delete {
-							if deleted {
-								fmt.Printf("Deleted managed variable items [%s]\n", variable.Path)
-							} else {
-								fmt.Printf("Removing %s variable items [%s]\n", oldKeysKey, variable.Path)
-							}
-							err = client.UpdateVariable(variable)
-							if err != nil {
-								return err
-							}
-						}
-					}
-				} else {
-					// Variables carrying the operator marker and absent from
-					// the desired state are pruned without requiring --delete.
-					for key := range strings.SplitSeq(variable.Items[operatorID], ",") {
-						delete(variable.Items, key)
-					}
-					delete(variable.Items, operatorID)
-					delete(variable.Items, oldKeysKey)
+			if _, inDesiredState := desiredStateVariables[varKey]; inDesiredState {
+				continue
+			}
 
-					if len(variable.Items) == 0 {
-						// if no items exist, delete variable
-						fmt.Printf("Deleting variable [%s]\n", variable.Path)
-						err = client.DeleteVariable(variable.Path, variable.Namespace)
-						if err != nil {
-							fmt.Println(err)
-						}
-					} else {
-						// if items existing, keep unmanaged variables
-						fmt.Printf("Deleting managed variable items [%s]\n", variable.Path)
-						err = client.UpdateVariable(variable)
-						if err != nil {
-							return err
-						}
-					}
+			if _, isManaged := variable.Items[operatorID]; !isManaged {
+				if !opts.Delete {
+					continue
+				}
+
+				// --delete also removes variables this operator does not manage.
+				fmt.Printf("Deleting unmanaged variable [%s]\n", variable.Path)
+				err = client.DeleteVariable(variable.Path, variable.Namespace)
+				if err != nil {
+					fmt.Println(err)
+				}
+				continue
+			}
+
+			// Variables carrying the operator marker and absent from the
+			// desired state are pruned.
+			for key := range strings.SplitSeq(variable.Items[operatorID], ",") {
+				delete(variable.Items, key)
+			}
+			delete(variable.Items, operatorID)
+			delete(variable.Items, staleOldKeysKey)
+
+			if len(variable.Items) == 0 {
+				// if no items exist, delete variable
+				fmt.Printf("Deleting variable [%s]\n", variable.Path)
+				err = client.DeleteVariable(variable.Path, variable.Namespace)
+				if err != nil {
+					fmt.Println(err)
+				}
+			} else {
+				// if items existing, keep unmanaged variables
+				fmt.Printf("Deleting managed variable items [%s]\n", variable.Path)
+				err = client.UpdateVariable(variable)
+				if err != nil {
+					return err
 				}
 			}
 		}

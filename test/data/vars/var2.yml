@@ -1,0 +1,5 @@
+---
+path: nomad/jobs/whoami
+namespace: test
+items:
+  key1: "value6"

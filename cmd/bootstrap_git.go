@@ -38,7 +38,7 @@ func init() {
 	bootstrapGitCmd.Flags().StringVar(&gitArgs.sshkey, "ssh-key", "", "SSH private key")
 	bootstrapGitCmd.Flags().BoolVar(&gitArgs.sshinsecure, "ssh-insecure-ignore-host-key", false, "Ignore insecure SSH host key")
 	bootstrapGitCmd.Flags().BoolVar(&gitArgs.watch, "watch", true, "Enable watch mode")
-	bootstrapGitCmd.Flags().BoolVar(&gitArgs.delete, "delete", false, "Enable delete removed variable items")
+	bootstrapGitCmd.Flags().BoolVar(&gitArgs.delete, "delete", false, "Enable deletion of unmanaged variables and items")
 }
 
 var bootstrapGitCmd = &cobra.Command{

@@ -1,6 +1,6 @@
 job "whoami" {
   datacenters = ["dc2"]
-  namespace   = "test"
+  namespace   = "default"
   type        = "service"
 
   group "whoami" {
