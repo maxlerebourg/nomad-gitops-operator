@@ -12,7 +12,7 @@ job "whoami" {
       read_only = false
 
       # nfs
-      source          = "nomo-test"
+      source          = "test"
       access_mode     = "multi-node-multi-writer"
       attachment_mode = "file-system"
     }
@@ -47,7 +47,7 @@ job "whoami" {
       }
 
       resources {
-        memory = 21
+        memory = 20
       }
     }
   }

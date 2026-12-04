@@ -19,6 +19,7 @@ type ReconcileOptions struct {
 	VarPath           string
 	NamespacePath     string
 	VolumePath        string
+	VolumePrefix      string
 	DeregisterVolumes bool
 	Watch             bool
 	Delete            bool
@@ -35,7 +36,9 @@ func Run(opts ReconcileOptions) error {
 	if operatorID == "" {
 		operatorID = nomad.DefaultOperatorID
 	}
-	volumePrefix := operatorID + "-"
+	// An empty prefix disables the ownership check; the CLI computes the
+	// <operator-id>- default before calling Run.
+	volumePrefix := opts.VolumePrefix
 
 	// Create Nomad client
 	client, err := nomad.NewClient(ctx, operatorID)

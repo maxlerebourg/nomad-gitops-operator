@@ -371,6 +371,7 @@ func TestRunDeregistersVolumes(t *testing.T) {
 	err := Run(ReconcileOptions{
 		Context:           context.Background(),
 		OperatorID:        "op",
+		VolumePrefix:      "op-",
 		Path:              "none/*.hcl",
 		VarPath:           "none/*.yml",
 		VolumePath:        "volumes/*.volume.yml", // matches no file
@@ -384,5 +385,70 @@ func TestRunDeregistersVolumes(t *testing.T) {
 
 	if !reflect.DeepEqual(fake.deleted, []string{"default/op-ghost-db"}) {
 		t.Fatalf("deleted = %v, want [default/op-ghost-db]", fake.deleted)
+	}
+}
+
+func TestRunUsesVolumePrefix(t *testing.T) {
+	fake := &fakeCSIVolumeAPI{
+		volumes: map[string]*nc.CSIVolume{
+			"default/custom-ghost-db": {ID: "custom-ghost-db", Namespace: "default"},
+			"default/op-ghost-db":     {ID: "op-ghost-db", Namespace: "default"},
+		},
+	}
+	srv := newFakeCSIVolumeAPI(t, fake)
+	t.Setenv("NOMAD_ADDR", srv.URL)
+
+	fs := memfs.New()
+	err := Run(ReconcileOptions{
+		Context:           context.Background(),
+		OperatorID:        "op",
+		VolumePrefix:      "custom-",
+		Path:              "none/*.hcl",
+		VarPath:           "none/*.yml",
+		VolumePath:        "volumes/*.volume.yml", // matches no file
+		DeregisterVolumes: true,
+		Watch:             false,
+		Fs:                func() (billy.Filesystem, error) { return fs, nil },
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	if !reflect.DeepEqual(fake.deleted, []string{"default/custom-ghost-db"}) {
+		t.Fatalf("deleted = %v, want [default/custom-ghost-db]", fake.deleted)
+	}
+}
+
+func TestRunDisablesVolumePrefix(t *testing.T) {
+	fake := &fakeCSIVolumeAPI{
+		volumes: map[string]*nc.CSIVolume{
+			"default/custom-ghost-db": {ID: "custom-ghost-db", Namespace: "default"},
+			"default/other-ghost-db":  {ID: "other-ghost-db", Namespace: "default"},
+		},
+	}
+	srv := newFakeCSIVolumeAPI(t, fake)
+	t.Setenv("NOMAD_ADDR", srv.URL)
+
+	fs := memfs.New()
+	err := Run(ReconcileOptions{
+		Context:           context.Background(),
+		OperatorID:        "op",
+		VolumePrefix:      "",
+		Path:              "none/*.hcl",
+		VarPath:           "none/*.yml",
+		VolumePath:        "volumes/*.volume.yml", // matches no file
+		DeregisterVolumes: true,
+		Watch:             false,
+		Fs:                func() (billy.Filesystem, error) { return fs, nil },
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	gotDeleted := append([]string(nil), fake.deleted...)
+	sort.Strings(gotDeleted)
+	wantDeleted := []string{"default/custom-ghost-db", "default/other-ghost-db"}
+	if !reflect.DeepEqual(gotDeleted, wantDeleted) {
+		t.Fatalf("deleted = %v, want %v", gotDeleted, wantDeleted)
 	}
 }

@@ -34,6 +34,7 @@ Flags:
       --path string             glob pattern relative to the base-dir (default "**/*.hcl")
       --var-path string         var glob pattern relative to the base-dir (default "**/*.vars.yml")
       --volume-path string      CSI volume glob pattern relative to the base-dir (empty disables volume management)
+      --volume-prefix string    ownership prefix for managed CSI volumes (default: <operator-id>-; empty disables the check)
       --watch                   Enable watch mode (default true)
 
 Global Flags:
@@ -70,6 +71,7 @@ Flags:
       --username string                SSH username (default "git")
       --var-path string                var glob pattern relative to the repository root (default "**/*.vars.yml")
       --volume-path string             CSI volume glob pattern relative to the repository root (empty disables volume management)
+      --volume-prefix string           ownership prefix for managed CSI volumes (default: <operator-id>-; empty disables the check)
       --watch                          Enable watch mode (default true)
 
 Global Flags:
@@ -247,7 +249,7 @@ capabilities:
 
 An existing volume is compared and updated with `Register`. Pruning never deletes the underlying storage.
 
-The operator only manages volumes whose ID starts with `<operator-id>-` (for example `nomoporator-` with the default operator id); a manifest with another prefix fails the reconcile. Change `--operator-id` to change the prefix.
+The operator only manages volumes whose ID starts with the volume prefix; a manifest with another prefix fails the reconcile. The prefix defaults to `<operator-id>-` (for example `nomoporator-`) and can be set independently with `--volume-prefix`. Passing an empty prefix (`--volume-prefix=`) disables the ownership check, so every CSI volume is considered managed — combine it with `--deregister-volumes` only if that is really intended.
 
 Manifests are applied after namespaces and before variables/jobs, and a volume is only re-registered when its spec differs from the current state. `--deregister-volumes` (disabled by default) deregisters managed (prefixed) volumes absent from the desired state. It calls `Deregister` only and never the physical delete endpoint. Removing the last volume manifest (glob matching no file) deregisters every managed volume, so enable this flag deliberately. A volume still in use fails with a warning and is retried next cycle.
 

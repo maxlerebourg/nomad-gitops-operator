@@ -19,6 +19,7 @@ type gitFlags struct {
 	var_path           string
 	namespace_path     string
 	volume_path        string
+	volume_prefix      string
 	deregister_volumes bool
 	username           string
 	password           string
@@ -38,6 +39,7 @@ func init() {
 	bootstrapGitCmd.Flags().StringVar(&gitArgs.var_path, "var-path", "**/*.variable.yml", "var glob pattern relative to the repository root")
 	bootstrapGitCmd.Flags().StringVar(&gitArgs.namespace_path, "namespace-path", "", "namespace glob pattern relative to the repository root (empty disables namespace management)")
 	bootstrapGitCmd.Flags().StringVar(&gitArgs.volume_path, "volume-path", "", "CSI volume glob pattern relative to the repository root (empty disables volume management)")
+	bootstrapGitCmd.Flags().StringVar(&gitArgs.volume_prefix, "volume-prefix", "", "ownership prefix for managed CSI volumes (default: <operator-id>-; empty disables the check)")
 	bootstrapGitCmd.Flags().BoolVar(&gitArgs.deregister_volumes, "deregister-volumes", false, "deregister managed CSI volumes absent from the desired state (never deletes storage)")
 	bootstrapGitCmd.Flags().StringVar(&gitArgs.username, "username", "git", "SSH username")
 	bootstrapGitCmd.Flags().StringVar(&gitArgs.password, "password", "", "SSH private key password")
@@ -58,6 +60,11 @@ var bootstrapGitCmd = &cobra.Command{
 			return err
 		}
 
+		volumePrefix := operatorID + "-"
+		if cmd.Flags().Changed("volume-prefix") {
+			volumePrefix = gitArgs.volume_prefix
+		}
+
 		repo := repository.New(repositoryURL, gitArgs.branch, gitArgs.username, gitArgs.sshkey, gitArgs.password, gitArgs.sshinsecure)
 
 		return reconcile.Run(reconcile.ReconcileOptions{
@@ -67,6 +74,7 @@ var bootstrapGitCmd = &cobra.Command{
 			VarPath:           gitArgs.var_path,
 			NamespacePath:     gitArgs.namespace_path,
 			VolumePath:        gitArgs.volume_path,
+			VolumePrefix:      volumePrefix,
 			DeregisterVolumes: gitArgs.deregister_volumes,
 			Watch:             gitArgs.watch,
 			Delete:            gitArgs.delete,
